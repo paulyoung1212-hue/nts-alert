@@ -1,4 +1,4 @@
-name: 국세청 보도자료 알림
+name: 국세청·세무사회 새 글 알림
 
 on:
   schedule:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:   # Actions 탭에서 'Run workflow' 버튼으로 바로 실행 가능
     inputs:
       test:
-        description: "시험 발송 (최신 보도자료 1건을 텔레그램으로 보냄)"
+        description: "시험 발송 (출처마다 최신 글 1건을 텔레그램으로 보냄)"
         type: boolean
         default: false
 
@@ -25,11 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: 국세청 사이트 접속 확인
+      - name: 사이트 접속 확인
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" -m 20 -A "Mozilla/5.0" \
-            "https://www.nts.go.kr/nts/na/ntt/selectNttList.do?mi=2201&bbsId=1028" || true)
-          echo "국세청 응답 코드: $code"
+          for u in "https://www.nts.go.kr/nts/na/ntt/selectNttList.do?mi=2201&bbsId=1028" \
+                   "https://webzine.kacta.or.kr/rss/S1N1.xml" \
+                   "https://www.kacta.or.kr/notice_view/not_press/press.asp"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 20 -A "Mozilla/5.0" "$u" || true)
+            echo "$code  $u"
+          done
 
       - name: 새 글 확인 및 텔레그램 발송
         env:
