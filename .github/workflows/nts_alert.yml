@@ -5,6 +5,11 @@ on:
     # 30분마다 (정각은 GitHub 실행이 몰려 지연되기 쉬워 7분·37분에 실행)
     - cron: "7,37 * * * *"
   workflow_dispatch:   # Actions 탭에서 'Run workflow' 버튼으로 바로 실행 가능
+    inputs:
+      test:
+        description: "시험 발송 (최신 보도자료 1건을 텔레그램으로 보냄)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write      # seen.json(본 글 기록) 저장용
@@ -30,7 +35,12 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 nts_alert.py
+        run: |
+          if [ "${{ inputs.test }}" = "true" ]; then
+            python3 nts_alert.py --test
+          else
+            python3 nts_alert.py
+          fi
 
       - name: 본 글 기록 저장
         run: |
