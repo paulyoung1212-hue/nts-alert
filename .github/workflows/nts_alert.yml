@@ -1,0 +1,43 @@
+name: 국세청 보도자료 알림
+
+on:
+  schedule:
+    # 30분마다 (정각은 GitHub 실행이 몰려 지연되기 쉬워 7분·37분에 실행)
+    - cron: "7,37 * * * *"
+  workflow_dispatch:   # Actions 탭에서 'Run workflow' 버튼으로 바로 실행 가능
+
+permissions:
+  contents: write      # seen.json(본 글 기록) 저장용
+
+concurrency:
+  group: nts-alert
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 국세청 사이트 접속 확인
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -m 20 -A "Mozilla/5.0" \
+            "https://www.nts.go.kr/nts/na/ntt/selectNttList.do?mi=2201&bbsId=1028" || true)
+          echo "국세청 응답 코드: $code"
+
+      - name: 새 글 확인 및 텔레그램 발송
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 nts_alert.py
+
+      - name: 본 글 기록 저장
+        run: |
+          if [ -n "$(git status --porcelain seen.json)" ]; then
+            git config user.name "nts-alert-bot"
+            git config user.email "nts-alert-bot@users.noreply.github.com"
+            git add seen.json
+            git commit -m "본 글 기록 갱신"
+            git push
+          fi
