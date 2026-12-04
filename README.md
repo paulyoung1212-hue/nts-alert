@@ -5,9 +5,8 @@ GitHub Actions가 30분마다 아래 게시판을 확인하고, 새 글이 있�
 | 출처 | 기본 |
 | --- | --- |
 | [국세청 보도자료](https://www.nts.go.kr/nts/na/ntt/selectNttList.do?mi=2201&bbsId=1028) | 켬 |
-| [세무사신문](https://webzine.kacta.or.kr) 회무·세정 (RSS) | 켬 |
-| [한국세무사회 언론보도](https://www.kacta.or.kr/notice_view/not_press/press.asp) | 켬 |
-| 국세청 보도설명·고시·공고·행정예고·공지사항, 세무사회 보도자료/조세브리핑 | 끔 |
+| [세무사신문](https://webzine.kacta.or.kr) 조세뉴스·오피니언 (RSS) | 켬 |
+| 국세청 보도설명·고시·공고·행정예고·공지사항, 세무사신문 회무, 세무사회 언론보도·보도자료 | 끔 |
 
 켜고 끄기는 `config.json` 의 `enabled` 를 `true`/`false` 로 바꾸면 됩니다.
 

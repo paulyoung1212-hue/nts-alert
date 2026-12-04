@@ -9,14 +9,15 @@
     {"name": "국세청 훈령·고시 행정예고", "type": "nts", "bbsId": "1102", "mi": "6420", "enabled": false},
     {"name": "국세청 공지사항",       "type": "nts", "bbsId": "1011", "mi": "2207", "enabled": false},
 
-    {"name": "세무사신문", "type": "rss", "key": "webzine",
-     "urls": ["https://webzine.kacta.or.kr/rss/S1N1.xml",
-              "https://webzine.kacta.or.kr/rss/S1N2.xml"],
-     "enabled": true,
-     "_설명": "S1N1 회무, S1N2 세정(조세뉴스·예규판례). 전체 기사는 allArticle.xml, 오피니언 S1N7, People S1N6"},
+    {"name": "세무사신문 조세뉴스", "type": "rss", "key": "webzine_taxnews",
+     "urls": ["https://webzine.kacta.or.kr/rss/S2N1.xml"], "enabled": true},
+    {"name": "세무사신문 오피니언", "type": "rss", "key": "webzine_opinion",
+     "urls": ["https://webzine.kacta.or.kr/rss/S1N7.xml"], "enabled": true},
+    {"name": "세무사신문 회무", "type": "rss", "key": "webzine_hoemu",
+     "urls": ["https://webzine.kacta.or.kr/rss/S1N1.xml"], "enabled": false},
 
     {"name": "세무사회 언론보도", "type": "kacta", "key": "kacta_press",
-     "path": "/notice_view/not_press/press.asp", "enabled": true},
+     "path": "/notice_view/not_press/press.asp", "enabled": false},
     {"name": "세무사회 보도자료", "type": "kacta", "key": "kacta_josenews",
      "path": "/notice_view/not_press/josenews.asp", "enabled": false,
      "_설명": "세무사신문 '회무'에 같은 글이 제목 전체로 올라와서 기본은 끔"}
