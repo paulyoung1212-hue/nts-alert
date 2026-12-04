@@ -2,8 +2,9 @@ name: 국세청·세무사회 새 글 알림
 
 on:
   schedule:
-    # 30분마다 (정각은 GitHub 실행이 몰려 지연되기 쉬워 7분·37분에 실행)
-    - cron: "7,37 * * * *"
+    # 하루 한 번, 한국 시간 아침 8시 13분 (GitHub 시간은 UTC라 전날 23시 13분으로 적음)
+    # 정각은 GitHub 실행이 몰려 늦어지기 쉬워 13분으로 둠
+    - cron: "13 23 * * *"
   workflow_dispatch:   # Actions 탭에서 'Run workflow' 버튼으로 바로 실행 가능
     inputs:
       test:
