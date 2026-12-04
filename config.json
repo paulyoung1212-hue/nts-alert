@@ -1,0 +1,12 @@
+{
+  "bot_token": "여기에_BotFather가_준_토큰",
+  "chat_id": "여기에_chat_id",
+  "boards": [
+    {"name": "보도자료",        "bbsId": "1028", "mi": "2201", "enabled": true},
+    {"name": "보도설명 자료",   "bbsId": "1041", "mi": "2203", "enabled": false},
+    {"name": "고시",            "bbsId": "1120", "mi": "2205", "enabled": false},
+    {"name": "공고",            "bbsId": "1122", "mi": "2206", "enabled": false},
+    {"name": "훈령·고시 행정예고", "bbsId": "1102", "mi": "6420", "enabled": false},
+    {"name": "공지사항",        "bbsId": "1011", "mi": "2207", "enabled": false}
+  ]
+}
