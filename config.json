@@ -2,11 +2,23 @@
   "bot_token": "여기에_BotFather가_준_토큰",
   "chat_id": "여기에_chat_id",
   "boards": [
-    {"name": "보도자료",        "bbsId": "1028", "mi": "2201", "enabled": true},
-    {"name": "보도설명 자료",   "bbsId": "1041", "mi": "2203", "enabled": false},
-    {"name": "고시",            "bbsId": "1120", "mi": "2205", "enabled": false},
-    {"name": "공고",            "bbsId": "1122", "mi": "2206", "enabled": false},
-    {"name": "훈령·고시 행정예고", "bbsId": "1102", "mi": "6420", "enabled": false},
-    {"name": "공지사항",        "bbsId": "1011", "mi": "2207", "enabled": false}
+    {"name": "국세청 보도자료",       "type": "nts", "bbsId": "1028", "mi": "2201", "enabled": true},
+    {"name": "국세청 보도설명 자료",  "type": "nts", "bbsId": "1041", "mi": "2203", "enabled": false},
+    {"name": "국세청 고시",           "type": "nts", "bbsId": "1120", "mi": "2205", "enabled": false},
+    {"name": "국세청 공고",           "type": "nts", "bbsId": "1122", "mi": "2206", "enabled": false},
+    {"name": "국세청 훈령·고시 행정예고", "type": "nts", "bbsId": "1102", "mi": "6420", "enabled": false},
+    {"name": "국세청 공지사항",       "type": "nts", "bbsId": "1011", "mi": "2207", "enabled": false},
+
+    {"name": "세무사신문", "type": "rss", "key": "webzine",
+     "urls": ["https://webzine.kacta.or.kr/rss/S1N1.xml",
+              "https://webzine.kacta.or.kr/rss/S1N2.xml"],
+     "enabled": true,
+     "_설명": "S1N1 회무, S1N2 세정(조세뉴스·예규판례). 전체 기사는 allArticle.xml, 오피니언 S1N7, People S1N6"},
+
+    {"name": "세무사회 언론보도", "type": "kacta", "key": "kacta_press",
+     "path": "/notice_view/not_press/press.asp", "enabled": true},
+    {"name": "세무사회 보도자료", "type": "kacta", "key": "kacta_josenews",
+     "path": "/notice_view/not_press/josenews.asp", "enabled": false,
+     "_설명": "세무사신문 '회무'에 같은 글이 제목 전체로 올라와서 기본은 끔"}
   ]
 }

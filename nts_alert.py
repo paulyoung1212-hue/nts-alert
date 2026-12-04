@@ -1,21 +1,28 @@
 # -*- coding: utf-8 -*-
 """
-국세청 게시판(보도자료 등) 새 글 → 텔레그램 알림
+국세청·세무사회 새 글 → 텔레그램 알림
 
 사용법
-  python nts_alert.py --setup   : 텔레그램 chat_id 확인 (봇에게 아무 메시지나 보낸 뒤 실행)
-  python nts_alert.py --test    : 각 게시판 최신 글 1건을 텔레그램으로 시험 발송
-  python nts_alert.py           : 새 글 확인 후 알림 (작업 스케줄러가 주기적으로 실행)
+  python nts_alert.py --setup   : 텔레그램 chat_id 확인 (봇에게/그룹에 메시지를 보낸 뒤 실행)
+  python nts_alert.py --test    : 켜 둔 출처마다 최신 글 1건을 묶어서 시험 발송
+  python nts_alert.py           : 새 글 확인 후 알림 (주기적으로 실행)
+
+출처 종류(config.json 의 boards[].type)
+  nts   : 국세청 게시판 (bbsId, mi)
+  rss   : RSS 주소 목록 (urls) — 세무사신문 등
+  kacta : 한국세무사회 게시판 (path, 예: /notice_view/not_press/press.asp)
 
 외부 라이브러리 없이 파이썬 기본 기능만 사용합니다.
 """
 import html
 import json
+import os
 import re
 import sys
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
@@ -24,12 +31,11 @@ CONFIG_FILE = BASE / "config.json"
 STATE_FILE = BASE / "seen.json"
 LOG_FILE = BASE / "nts_alert.log"
 
-NTS = "https://www.nts.go.kr"
-LIST_URL = NTS + "/nts/na/ntt/selectNttList.do?mi={mi}&bbsId={bbsId}"
-VIEW_URL = NTS + "/nts/na/ntt/selectNttInfo.do?mi={mi}&nttSn={id}"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-FAIL_ALERT_AFTER = 6   # 연속 실패가 이 횟수가 되면 텔레그램으로 경고 1회
+FAIL_ALERT_AFTER = 6   # 같은 출처가 연속으로 이만큼 실패하면 텔레그램으로 경고 1회
+KEEP_SEEN = 300        # 출처마다 기억할 글 수
+MSG_LIMIT = 3900       # 텔레그램 한 메시지 글자 수 한도(4096)보다 조금 작게
 
 
 def log(msg):
@@ -38,10 +44,8 @@ def log(msg):
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
-        # 로그가 1MB를 넘으면 뒤쪽 절반만 남김
         if LOG_FILE.stat().st_size > 1_000_000:
-            data = LOG_FILE.read_text(encoding="utf-8")[-500_000:]
-            LOG_FILE.write_text(data, encoding="utf-8")
+            LOG_FILE.write_text(LOG_FILE.read_text(encoding="utf-8")[-500_000:], encoding="utf-8")
     except OSError:
         pass
 
@@ -59,13 +63,32 @@ def save_json(path, data):
     tmp.replace(path)
 
 
-# ---------------- 국세청 게시판 읽기 ----------------
-def fetch(url, timeout=20):
+def fetch(url, encoding="utf-8", timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", errors="replace")
+        return r.read().decode(encoding, errors="replace")
 
 
+def fetch_retry(url, encoding="utf-8"):
+    for attempt in range(3):
+        try:
+            return fetch(url, encoding)
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(5)
+
+
+def clean(s):
+    # 진짜 태그(<img ..>, </a> 등)만 지움 — 세무사회 제목의 '<조세일보 외>' 같은 글자는 남김
+    s = re.sub(r"<!--.*?-->|</?[A-Za-z][^>]*>", "", s, flags=re.S)
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+
+# ---------------- 국세청 게시판 ----------------
+NTS = "https://www.nts.go.kr"
+NTS_LIST = NTS + "/nts/na/ntt/selectNttList.do?mi={mi}&bbsId={bbsId}"
+NTS_VIEW = NTS + "/nts/na/ntt/selectNttInfo.do?mi={mi}&nttSn={id}"
 ROW_RE = re.compile(r"<tr\b.*?</tr>", re.S | re.I)
 LINK_RE = re.compile(r'<a\b[^>]*class="nttInfoBtn"[^>]*>', re.I)
 ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
@@ -73,8 +96,7 @@ DEPT_RE = re.compile(r'class="bbs_tit".*?</td>\s*<td data-table="write">(.*?)</t
 DATE_RE = re.compile(r'data-table="date">\s*(\d{4}\.\d{2}\.\d{2})')
 
 
-def parse_list(page_html):
-    """게시판 목록 HTML → [{id, title, dept, date}, ...] (화면 순서)"""
+def parse_nts(page_html, board):
     items = []
     for row in ROW_RE.findall(page_html):
         m = LINK_RE.search(row)
@@ -84,149 +106,279 @@ def parse_list(page_html):
         nid = attrs.get("data-id", "")
         if not nid.isdigit():
             continue
-        title = html.unescape(attrs.get("title", "")).strip()
-        dept = ""
-        dm = DEPT_RE.search(row)
-        if dm:
-            dept = re.sub(r"<!--.*?-->|<[^>]+>", "", dm.group(1), flags=re.S).strip()
-        date = ""
-        dt = DATE_RE.search(row)
-        if dt:
-            date = dt.group(1)
-        items.append({"id": nid, "title": title, "dept": dept, "date": date})
+        dm, dt = DEPT_RE.search(row), DATE_RE.search(row)
+        items.append({
+            "id": nid,
+            "title": html.unescape(attrs.get("title", "")).strip(),
+            "meta": " · ".join(x for x in (dt.group(1) if dt else "",
+                                          clean(dm.group(1)) if dm else "") if x),
+            "url": NTS_VIEW.format(mi=board["mi"], id=nid),
+        })
     return items
+
+
+def list_nts(board):
+    return parse_nts(fetch_retry(NTS_LIST.format(**board)), board)
+
+
+# ---------------- RSS (세무사신문 등) ----------------
+def parse_rss(xml_text):
+    root = ET.fromstring(xml_text.encode("utf-8") if isinstance(xml_text, str) else xml_text)
+    items = []
+    for it in root.iter("item"):
+        link = (it.findtext("link") or "").strip()
+        title = clean(it.findtext("title") or "")
+        if not link or not title:
+            continue
+        m = re.search(r"idxno=(\d+)", link)
+        pub = (it.findtext("pubDate") or "").strip()
+        items.append({"id": m.group(1) if m else link, "title": title,
+                      "meta": pub[:10].replace("-", "."), "url": link})
+    return items
+
+
+def list_rss(board):
+    merged, seen_ids = [], set()
+    for url in board["urls"]:
+        for it in parse_rss(fetch_retry(url)):
+            if it["id"] not in seen_ids:
+                seen_ids.add(it["id"])
+                merged.append(it)
+    merged.sort(key=lambda x: (x["meta"], x["id"]), reverse=True)  # 최신 글이 앞
+    return merged
+
+
+# ---------------- 한국세무사회 게시판 ----------------
+KACTA = "https://www.kacta.or.kr"
+KACTA_ROW_RE = re.compile(
+    r"goView\((\d+),(\d+)\)\">(.*?)</a>\s*</td>\s*<td[^>]*><font[^>]*>(\d{4}-\d{2}-\d{2})", re.S)
+KACTA_TITLE_RE = re.compile(r"제 목</b></font></td>\s*<td[^>]*>(.*?)</td>", re.S)
+
+
+def kacta_view_url(board, key):
+    return f"{KACTA}{board['path']}?mode=view&GotoPage=1&bbs_key={key}"
+
+
+def parse_kacta(page_html, board):
+    items = []
+    for _page, key, title, date in KACTA_ROW_RE.findall(page_html):
+        items.append({"id": key, "title": clean(title), "meta": date.replace("-", "."),
+                      "url": kacta_view_url(board, key)})
+    return items
+
+
+def list_kacta(board):
+    return parse_kacta(fetch_retry(KACTA + board["path"], "euc-kr"), board)
+
+
+def kacta_full_title(item):
+    """목록 제목은 잘려 있어(… / ...) 새 글일 때만 본문 화면에서 제목 전체를 읽음"""
+    if not re.search(r"(…|\.\.\.)\s*$", item["title"]):
+        return item
+    try:
+        m = KACTA_TITLE_RE.search(fetch(item["url"], "euc-kr"))
+        if m and clean(m.group(1)):
+            full = clean(m.group(1))
+            if len(full) >= len(item["title"]) - 3:
+                item["title"] = full
+    except Exception as e:
+        log(f"제목 전체 읽기 실패(목록 제목 사용): {e}")
+    return item
+
+
+LISTERS = {"nts": list_nts, "rss": list_rss, "kacta": list_kacta}
+
+
+def board_type(b):
+    return b.get("type", "nts")
+
+
+def board_key(b):
+    return str(b.get("key") or b.get("bbsId"))
+
+
+def list_items(board):
+    return LISTERS[board_type(board)](board)
+
+
+def enrich(board, item):
+    if board_type(board) == "kacta":
+        return kacta_full_title(item)
+    return item
 
 
 # ---------------- 텔레그램 ----------------
 def tg_call(token, method, params):
     url = f"https://api.telegram.org/bot{token}/{method}"
     data = urllib.parse.urlencode(params).encode("utf-8")
-    req = urllib.request.Request(url, data=data)
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=20) as r:
         res = json.loads(r.read().decode("utf-8"))
     if not res.get("ok"):
         raise RuntimeError(f"텔레그램 오류: {res}")
     return res["result"]
 
 
-def tg_send(cfg, text):
+def tg_send(cfg, text, preview=False):
+    params = {"text": text, "parse_mode": "HTML",
+              "link_preview_options": json.dumps({"is_disabled": not preview})}
     for chat_id in str(cfg["chat_id"]).split(","):
-        tg_call(cfg["bot_token"], "sendMessage",
-                {"chat_id": chat_id.strip(), "text": text[:4000]})
+        tg_call(cfg["bot_token"], "sendMessage", dict(params, chat_id=chat_id.strip()))
 
 
-def format_item(board, item):
-    url = VIEW_URL.format(mi=board["mi"], id=item["id"])
-    head = f"📢 국세청 {board['name']}"
-    meta = " · ".join(x for x in (item["date"], item["dept"]) if x)
-    return f"{head}\n\n{item['title']}\n{meta}\n{url}"
+def esc(s):
+    return html.escape(s, quote=False)
+
+
+def build_messages(groups, head="📢 새 소식"):
+    """groups: [(출처 이름, [글, ...]), ...] → 텔레그램 메시지 목록(길면 나눔)"""
+    total = sum(len(items) for _, items in groups)
+    blocks = []
+    for name, items in groups:
+        lines = [f"<b>[{esc(name)}]</b>"]
+        for it in items:
+            meta = f" <i>({esc(it['meta'])})</i>" if it.get("meta") else ""
+            lines.append(f'• <a href="{html.escape(it["url"])}">{esc(it["title"])}</a>{meta}')
+        blocks.append(lines)
+    messages, cur = [], f"{head} {total}건\n"
+    for lines in blocks:
+        for i, line in enumerate(lines):
+            piece = ("\n" if i == 0 else "") + line + "\n"
+            if len(cur) + len(piece) > MSG_LIMIT:
+                messages.append(cur.rstrip())
+                cur = f"{head} (이어서)\n" + (f"\n{lines[0]}\n" if i else "")
+                piece = ("\n" if i == 0 else "") + line + "\n"
+            cur += piece
+    messages.append(cur.rstrip())
+    return messages, total
 
 
 # ---------------- 실행 모드 ----------------
+def active_boards(cfg):
+    return [b for b in cfg.get("boards", []) if b.get("enabled", True)]
+
+
 def run_setup(cfg):
     token = cfg.get("bot_token", "")
     if not token or "여기에" in token:
         print("config.json 에 bot_token 을 먼저 넣어 주세요.")
         return
-    updates = tg_call(token, "getUpdates", {})
     found = {}
-    for u in updates:
-        msg = u.get("message") or u.get("channel_post") or {}
+    for u in tg_call(token, "getUpdates", {}):
+        msg = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
         chat = msg.get("chat") or {}
         if "id" in chat:
             name = chat.get("title") or " ".join(
                 x for x in (chat.get("first_name"), chat.get("last_name")) if x)
             found[chat["id"]] = f"{name} ({chat.get('type')})"
     if not found:
-        print("받은 메시지가 없습니다. 텔레그램에서 봇에게 아무 메시지나 보낸 뒤 다시 실행하세요.")
+        print("받은 메시지가 없습니다. 봇에게(또는 봇이 있는 그룹에) 메시지를 보낸 뒤 다시 실행하세요.")
         return
-    print("아래 chat_id 를 config.json 의 chat_id 에 넣으세요.")
+    print("아래 chat_id 를 config.json(또는 GitHub 비밀값 TELEGRAM_CHAT_ID)에 넣으세요.")
     for cid, name in found.items():
         print(f"  chat_id = {cid}   ← {name}")
 
 
 def run_test(cfg):
+    groups = []
     for board in active_boards(cfg):
-        items = parse_list(fetch(LIST_URL.format(**board)))
-        if not items:
-            print(f"[{board['name']}] 글을 읽지 못했습니다.")
+        try:
+            items = list_items(board)
+        except Exception as e:
+            print(f"[{board['name']}] 읽기 실패: {e}")
             continue
-        tg_send(cfg, "[시험 발송]\n" + format_item(board, items[0]))
-        print(f"[{board['name']}] 시험 발송 완료: {items[0]['title']}")
+        if items:
+            groups.append((board["name"], [enrich(board, items[0])]))
+            print(f"[{board['name']}] 최신 글: {items[0]['title']}")
+        else:
+            print(f"[{board['name']}] 글을 찾지 못했습니다.")
+    if not groups:
+        raise SystemExit("보낼 글이 없습니다.")
+    messages, _ = build_messages(groups, head="🧪 시험 발송 —")
+    for m in messages:
+        tg_send(cfg, m)
+    print("시험 발송 완료")
 
 
-def active_boards(cfg):
-    return [b for b in cfg.get("boards", []) if b.get("enabled", True)]
+def load_state():
+    state = load_json(STATE_FILE, {})
+    state.setdefault("boards", {})
+    # 예전 형식(전체 실패 횟수 하나)을 출처별로 바꿈
+    if not isinstance(state.get("fail"), dict):
+        state["fail"] = {}
+    if not isinstance(state.get("fail_alerted"), dict):
+        state["fail_alerted"] = {}
+    state.pop("fail_count", None)
+    return state
 
 
 def run_check(cfg):
-    state = load_json(STATE_FILE, {"boards": {}, "fail_count": 0, "fail_alerted": False})
-    errors = []
+    state = load_state()
+    groups, pending, errors, recovered = [], [], [], []
+
     for board in active_boards(cfg):
-        key = f"{board['bbsId']}"
-        seen = state["boards"].get(key)
+        key, name = board_key(board), board["name"]
         try:
-            items = None
-            for attempt in range(3):
-                try:
-                    items = parse_list(fetch(LIST_URL.format(**board)))
-                    break
-                except Exception as e:  # 일시 오류는 재시도
-                    if attempt == 2:
-                        raise
-                    time.sleep(5)
+            items = list_items(board)
             if not items:
                 raise RuntimeError("목록에서 글을 하나도 찾지 못함 (사이트 구조 변경 가능)")
         except Exception as e:
-            errors.append(f"{board['name']}: {e}")
-            log(f"[{board['name']}] 읽기 실패: {e}")
+            log(f"[{name}] 읽기 실패: {e}")
+            state["fail"][key] = state["fail"].get(key, 0) + 1
+            if state["fail"][key] >= FAIL_ALERT_AFTER and not state["fail_alerted"].get(key):
+                errors.append((key, f"{name}: {e}"))
             continue
 
-        ids = [it["id"] for it in items]
+        if state["fail_alerted"].get(key):
+            recovered.append(name)
+        state["fail"][key] = 0
+        state["fail_alerted"][key] = False
+
+        seen = state["boards"].get(key)
         if seen is None:
-            # 처음 실행: 지금 있는 글은 '이미 본 글'로 기록만 하고 알림은 보내지 않음
-            state["boards"][key] = ids
-            log(f"[{board['name']}] 감시 시작 — 기존 글 {len(ids)}건 기록")
+            state["boards"][key] = [it["id"] for it in items]
+            log(f"[{name}] 감시 시작 — 기존 글 {len(items)}건 기록")
             continue
-
         new_items = [it for it in items if it["id"] not in seen]
-        for it in reversed(new_items):  # 오래된 글부터 발송
-            try:
-                tg_send(cfg, format_item(board, it))
-            except Exception as e:
-                # 못 보낸 글은 '본 글'로 기록하지 않음 → 다음 실행 때 다시 보냄
-                log(f"[{board['name']}] 텔레그램 발송 실패(다음에 재시도): {e}")
-                break
-            log(f"[{board['name']}] 알림 발송: {it['title']}")
-            seen.append(it["id"])
-            time.sleep(1)
-        state["boards"][key] = seen[-300:]
         if not new_items:
-            log(f"[{board['name']}] 새 글 없음")
+            log(f"[{name}] 새 글 없음")
+            continue
+        new_items = [enrich(board, it) for it in reversed(new_items)]  # 오래된 글부터
+        groups.append((name, new_items))
+        pending.append((key, [it["id"] for it in new_items]))
 
-    # 연속 실패 감시 (사이트 접속 불가·구조 변경을 알아채기 위함)
+    if groups:
+        messages, total = build_messages(groups)
+        try:
+            for i, m in enumerate(messages):
+                tg_send(cfg, m, preview=(total == 1))
+                if i + 1 < len(messages):
+                    time.sleep(1)
+        except Exception as e:
+            # 못 보낸 글은 '본 글'로 기록하지 않음 → 다음 실행 때 다시 보냄
+            log(f"텔레그램 발송 실패(다음에 재시도): {e}")
+            pending = []
+        for key, ids in pending:
+            state["boards"][key] = (state["boards"][key] + ids)[-KEEP_SEEN:]
+        if pending:
+            log(f"알림 발송: {total}건 / 메시지 {len(messages)}개")
+
+    notes = []
     if errors:
-        state["fail_count"] = state.get("fail_count", 0) + 1
-        if state["fail_count"] >= FAIL_ALERT_AFTER and not state.get("fail_alerted"):
-            try:
-                tg_send(cfg, "⚠️ 국세청 알림 프로그램이 게시판을 계속 읽지 못하고 있습니다.\n"
-                             + "\n".join(errors) + "\n로그(nts_alert.log)를 확인해 주세요.")
-                state["fail_alerted"] = True
-            except Exception as e:
-                log(f"경고 발송 실패: {e}")
-    else:
-        if state.get("fail_alerted"):
-            try:
-                tg_send(cfg, "✅ 국세청 알림 프로그램이 다시 정상 작동합니다.")
-            except Exception:
-                pass
-        state["fail_count"] = 0
-        state["fail_alerted"] = False
+        notes.append("⚠️ 알림 프로그램이 아래 게시판을 계속 읽지 못하고 있습니다.\n"
+                     + "\n".join(esc(msg) for _, msg in errors))
+    if recovered:
+        notes.append("✅ 다시 정상 작동: " + ", ".join(esc(n) for n in recovered))
+    for note in notes:
+        try:
+            tg_send(cfg, note)
+            for key, _ in errors:
+                state["fail_alerted"][key] = True
+        except Exception as e:
+            log(f"경고 발송 실패: {e}")
     save_json(STATE_FILE, state)
 
 
 def main():
-    import os
     cfg = load_json(CONFIG_FILE, None)
     if not cfg:
         print("config.json 이 없거나 형식이 잘못되었습니다.")
