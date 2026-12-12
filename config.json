@@ -23,7 +23,7 @@
      "_설명": "세무사신문 '회무'에 같은 글이 제목 전체로 올라와서 기본은 끔"},
 
     {"name": "세법 주간 점검", "type": "sheet", "key": "claude_law_weekly",
-     "sheet_id": "1LRVyBUoO_s7pijunUSNNowqYsuFAssyT4mVjDXt5V3Y", "gid": 0, "enabled": true,
+     "sheet_id": "1LRVyBUoO_s7pijunUSNNowqYsuFAssyT4mVjDXt5V3Y", "gid": 1153133662, "enabled": true,
      "_설명": "Claude 예약 작업이 구글시트에 쓴 메시지(A열 id, B열 본문)를 그대로 보냄. 시트는 '링크가 있는 모든 사용자: 보기'여야 함"}
   ]
 }
