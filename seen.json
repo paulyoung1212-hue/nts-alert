@@ -131,6 +131,9 @@
       "26043",
       "26030",
       "26026"
+    ],
+    "claude_law_weekly": [
+      "__empty__"
     ]
   },
   "fail_alerted": {
@@ -138,7 +141,8 @@
     "webzine": false,
     "kacta_press": false,
     "webzine_taxnews": false,
-    "webzine_opinion": false
+    "webzine_opinion": false,
+    "claude_law_weekly": false
   },
   "fail": {
     "1028": 0,
@@ -146,6 +150,6 @@
     "kacta_press": 0,
     "webzine_taxnews": 0,
     "webzine_opinion": 0,
-    "claude_law_weekly": 1
+    "claude_law_weekly": 0
   }
 }
