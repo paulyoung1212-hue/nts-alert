@@ -11,10 +11,13 @@
   nts   : 국세청 게시판 (bbsId, mi)
   rss   : RSS 주소 목록 (urls) — 세무사신문 등
   kacta : 한국세무사회 게시판 (path, 예: /notice_view/not_press/press.asp)
+  sheet : 구글시트(링크 보기 공개)의 A열 id·B열 본문 — Claude 예약 작업이 쓴 메시지를 그대로 전달
 
 외부 라이브러리 없이 파이썬 기본 기능만 사용합니다.
 """
+import csv
 import html
+import io
 import json
 import os
 import re
@@ -186,7 +189,23 @@ def kacta_full_title(item):
     return item
 
 
-LISTERS = {"nts": list_nts, "rss": list_rss, "kacta": list_kacta}
+# ---------------- 구글시트 (Claude 예약 작업 메시지) ----------------
+def list_sheet(board):
+    """A열 id, B열 본문(여러 줄 가능). 첫 줄은 머리글. 아래쪽 행이 최신."""
+    url = (f"https://docs.google.com/spreadsheets/d/{board['sheet_id']}"
+           f"/export?format=csv&gid={board.get('gid', 0)}")
+    rows = list(csv.reader(io.StringIO(fetch_retry(url))))
+    items = []
+    for row in rows[1:]:
+        if len(row) >= 2 and row[0].strip() and row[1].strip():
+            items.append({"id": row[0].strip(), "title": row[1].strip(), "meta": "", "url": ""})
+    items.reverse()  # 다른 출처처럼 최신이 앞
+    if not items:
+        items = [{"id": "__empty__", "title": "", "meta": "", "url": ""}]  # 빈 시트도 정상으로 봄
+    return items
+
+
+LISTERS = {"nts": list_nts, "rss": list_rss, "kacta": list_kacta, "sheet": list_sheet}
 
 
 def board_type(b):
@@ -286,6 +305,9 @@ def run_test(cfg):
         except Exception as e:
             print(f"[{board['name']}] 읽기 실패: {e}")
             continue
+        if board_type(board) == "sheet":
+            print(f"[{board['name']}] 시트 행 {len([i for i in items if i['id'] != '__empty__'])}건 읽음(시험 발송에서는 생략)")
+            continue
         if items:
             groups.append((board["name"], [enrich(board, items[0])]))
             print(f"[{board['name']}] 최신 글: {items[0]['title']}")
@@ -314,6 +336,7 @@ def load_state():
 def run_check(cfg):
     state = load_state()
     groups, pending, errors, recovered = [], [], [], []
+    raw_messages, raw_pending = [], []   # 구글시트 출처: 본문을 그대로 한 통씩
 
     for board in active_boards(cfg):
         key, name = board_key(board), board["name"]
@@ -343,6 +366,16 @@ def run_check(cfg):
             log(f"[{name}] 새 글 없음")
             continue
         new_items = [enrich(board, it) for it in reversed(new_items)]  # 오래된 글부터
+        if board_type(board) == "sheet":
+            for it in new_items:
+                if it["id"] == "__empty__":
+                    continue
+                body = esc(it["title"])
+                head = f"<b>[{esc(name)}]</b>\n"
+                for i in range(0, len(body), MSG_LIMIT):
+                    raw_messages.append(head + body[i:i + MSG_LIMIT])
+            raw_pending.append((key, [it["id"] for it in new_items]))
+            continue
         groups.append((name, new_items))
         pending.append((key, [it["id"] for it in new_items]))
 
@@ -361,6 +394,20 @@ def run_check(cfg):
             state["boards"][key] = (state["boards"][key] + ids)[-KEEP_SEEN:]
         if pending:
             log(f"알림 발송: {total}건 / 메시지 {len(messages)}개")
+
+    if raw_messages:
+        try:
+            for m in raw_messages:
+                tg_send(cfg, m)
+                time.sleep(1)
+            for key, ids in raw_pending:
+                state["boards"][key] = (state["boards"][key] + ids)[-KEEP_SEEN:]
+            log(f"시트 메시지 발송: {len(raw_messages)}통")
+        except Exception as e:
+            log(f"시트 메시지 발송 실패(다음에 재시도): {e}")
+    else:
+        for key, ids in raw_pending:   # '__empty__'만 있던 경우 기록
+            state["boards"][key] = (state["boards"][key] + ids)[-KEEP_SEEN:]
 
     notes = []
     if errors:
