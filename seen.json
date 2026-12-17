@@ -14,7 +14,8 @@
       "1356690",
       "1356697",
       "1356737",
-      "1356768"
+      "1356768",
+      "1356780"
     ],
     "webzine": [
       "26500",
@@ -119,7 +120,10 @@
       "26566",
       "26591",
       "26592",
-      "26593"
+      "26593",
+      "26601",
+      "26602",
+      "26603"
     ],
     "webzine_opinion": [
       "26448",
@@ -162,11 +166,11 @@
     "claude_law_weekly": false
   },
   "fail": {
-    "1028": 1,
+    "1028": 0,
     "webzine": 0,
     "kacta_press": 0,
     "webzine_taxnews": 0,
     "webzine_opinion": 0,
-    "claude_law_weekly": 4
+    "claude_law_weekly": 5
   }
 }
